@@ -26,6 +26,7 @@ final class Session {
         void note(String s);
         void started();                      // an operation was sent; start its timeout
         void modeResult(int asked, int reported);   // asked is -1 for a plain readout
+        void modeChanged(int reported);             // the earbuds switched mode on their own (case, gestures, other app)
         void eqChanged();
         void eqProblem(String why);
         void battery(int part, int level);   // part: index into PARTS, or 3 for the case-status bits; -1 for unknown
@@ -38,6 +39,9 @@ final class Session {
         Op(UUID svc, UUID c, byte[] v, int kind, int band, float expect) { this.svc = svc; this.c = c; this.v = v; this.kind = kind; this.band = band; this.expect = expect; }
     }
     private static final int PLAIN = 0, MODE_CHECK = 1, LOAD = 2, CHECK = 3, OPEN = 4, CLOSE = 5, BATT = 6, SUB = 7;
+    /** The earbuds apply a mode about a quarter of a second after the write and then notify. Reads in between show the
+     *  old value, so a readback is retried this many times unless the notification arrives first. */
+    static final int MODE_RETRIES = 40;
 
     final Link link; final Host host; final boolean hasEq;
     final float[] target = new float[6];
@@ -45,8 +49,8 @@ final class Session {
     boolean txOpen;                          // a multi-band update was started but not finished
     private final ArrayDeque<Op> queue = new ArrayDeque<Op>();
     private Op now;
-    private int want = -1;
-    private boolean ask, load, all, batt;
+    private int want = -1, modeWant = -1;   // modeWant: mode written and not yet confirmed
+    private boolean ask, load, all, batt, modeSubbed;
     private final boolean[] watch = new boolean[3];
     private final boolean[] dirty = new boolean[6];
     private final float[] got = new float[6];
@@ -91,11 +95,12 @@ final class Session {
     }
 
     private void plan() {
-        if (txOpen) add(APPLY, b(0), CLOSE, 0, 0);
-        else if (want >= 0) {
+        if (txOpen) { add(APPLY, b(0), CLOSE, 0, 0); return; }
+        if (!modeSubbed) { modeSubbed = true; queue.add(new Op(SERVICE, MODE, null, SUB, 0, 0)); }
+        if (want >= 0) {
             add(MODE, b(want), PLAIN, 0, want);
-            add(MODE, null, MODE_CHECK, 0, want);
-            want = -1;
+            add(MODE, null, MODE_CHECK, MODE_RETRIES, want);   // band = retries left
+            modeWant = want; want = -1;
         } else if (ask) {
             ask = false;
             add(MODE, null, MODE_CHECK, 0, -1);
@@ -157,6 +162,16 @@ final class Session {
     }
 
     void onNotify(UUID service, UUID c, byte[] v) {
+        if (MODE.equals(c) && SERVICE.equals(service)) {
+            int m = level(v);
+            if (modeWant < 0) host.modeChanged(m);
+            else if (m == modeWant) {        // confirmed; drop the readback retries
+                int asked = modeWant; modeWant = -1;
+                queue.removeIf(new java.util.function.Predicate<Op>() { @Override public boolean test(Op o) { return o.kind == MODE_CHECK; } });
+                host.modeResult(asked, m);
+            }
+            return;
+        }
         if (CASE_STATUS.equals(c) && PARTS[2].equals(service)) host.battery(3, level(v));
         if (!BATTERY.equals(c)) return;
         for (int i = 0; i < 3; i++) if (PARTS[i].equals(service)) host.battery(i, level(v));
@@ -170,7 +185,11 @@ final class Session {
         if (o.kind == BATT) {
             host.battery(o.band, level(v));
         } else if (o.kind == MODE_CHECK) {
-            host.modeResult((int) o.expect, v == null || v.length == 0 ? -1 : v[0]);
+            int m = level(v), asked = (int) o.expect;
+            if (asked < 0) host.modeResult(-1, m);                       // plain readout
+            else if (modeWant < 0) { }                                   // already confirmed by a notification
+            else if (m == asked || o.band == 0) { modeWant = -1; host.modeResult(asked, m); }
+            else add(MODE, null, MODE_CHECK, o.band - 1, asked);         // not applied yet; ask again
         } else {
             float db = Eq.decode(o.band, v);
             if (Float.isNaN(db)) {
@@ -199,7 +218,7 @@ final class Session {
     private void refused(Op o, int status) {
         if (o.kind == BATT) { host.battery(o.band, -1); return; }    // a bud in the case, say; carry on
         queue.clear();                       // if a multi-band update is open, plan() closes it next
-        if (o.c.equals(MODE)) host.modeResult((int) o.expect, -1);   // -1 if the readout itself was refused
+        if (o.c.equals(MODE)) { modeWant = -1; host.modeResult((int) o.expect, -1); }   // -1 if the readout itself was refused
         else host.eqProblem("EQ change refused, code " + status);
     }
 

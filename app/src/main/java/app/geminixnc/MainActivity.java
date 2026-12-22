@@ -466,6 +466,12 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
             note(NAMES[reported] + " confirmed");
         } else { status = "Mode didn't change"; hint = ""; note("Mode didn't change" + (known ? ": the earbuds report " + NAMES[reported] : "")); }
     }
+    @Override public void modeChanged(int reported) {
+        if (reported < 0 || reported > 2 || reported == mode) return;
+        mode = reported; modeMsg = null;
+        prefs.edit().putInt("mode", reported).apply();
+        note(NAMES[reported] + " set on the earbuds");
+    }
     @Override public void eqChanged() {
         if (session != null && session.eqKnown) prefs.edit().putString("shown", json(session.target).toString()).apply();
         paint();
