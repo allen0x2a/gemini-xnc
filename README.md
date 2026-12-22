@@ -9,6 +9,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-F2F2F2"></a>
 </p>
 
+<p align="center"><img src="docs/screenshot.jpg" width="360" alt="Gemini xNC on a phone: Off, Cancellation and Transparency buttons, six EQ presets and six sliders"></p>
 
 
 The Devialet Gemini app offers two noise modes for the Gemini II earbuds. The earbuds themselves support three.
