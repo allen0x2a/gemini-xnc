@@ -1,4 +1,13 @@
-# Gemini xNC
+<p align="center"><img src="docs/icon.svg" width="96" height="96" alt="Gemini xNC icon"></p>
+
+<h1 align="center">Gemini xNC</h1>
+
+<p align="center">
+  <img alt="Version 2.3" src="https://img.shields.io/badge/version-2.3-1F1F1F">
+  <img alt="Android 12+" src="https://img.shields.io/badge/Android-12%2B-3DDC84?logo=android&logoColor=white">
+  <img alt="Bluetooth Classic + LE" src="https://img.shields.io/badge/Bluetooth-Classic%20%2B%20LE-0082FC?logo=bluetooth&logoColor=white">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-F2F2F2"></a>
+</p>
 
 Unofficial Android app for **Devialet Gemini II** earbuds: noise off, cancellation, transparency and a 6-band equalizer.
 
