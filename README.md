@@ -8,7 +8,7 @@ Not affiliated with or endorsed by Devialet.
 
 ## Features
 
-- Off, Cancellation and Transparency, switchable while music plays
+- Noise Cancellation fully Disabled, Transparency, and Noise Cancellation Enabled, switchable while music plays
 - Six built-in EQ presets, six sliders (-6 to +6 dB) and your own saved presets
 - Every change is read back from the earbuds to confirm it
 - No account, no ads, no internet permission
