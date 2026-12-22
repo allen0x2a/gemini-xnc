@@ -1,13 +1,25 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Gemini xNC</title><link rel="stylesheet" href="style.css">
-<style>main{max-width:720px;margin:auto;padding:32px 18px 24px}#eqTitle{margin-top:28px}#sliders{margin:14px 0}#restore{margin-top:8px}</style></head><body><main>
-<h2>Noise cancellation</h2><p class="support" id="status" aria-live="polite">Starting</p>
+<style>main{max-width:720px;margin:auto;padding:20px 18px 24px}#modes,#presets{margin-top:14px}#eqTitle{margin-top:28px}#sliders{margin:14px 0}#restore{margin-top:8px}</style></head><body><main>
+<header class="top">
+<div><div class="head"><span id="head">Not connected</span><span class="dot" id="dot" aria-hidden="true"></span></div><p class="sub" id="sub" aria-live="polite"></p></div>
+<button class="icon" id="menu" aria-label="Open log"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg></button>
+</header>
+<section id="controls">
+<h2>Noise cancellation</h2>
 <div class="grid" id="modes" role="group" aria-label="Noise cancellation"></div>
-<h2 id="eqTitle">Equalizer</h2><p class="support" id="eqHint"></p>
+<h2 id="eqTitle">Equalizer</h2>
 <div class="grid" id="presets"></div><div id="sliders"></div>
-<button class="wide" id="save">Save as preset</button><button class="wide" id="restore" hidden>Restore my last EQ</button>
+<button class="wide" id="save">Save as preset</button><button class="wide gone" id="restore">Restore my last EQ</button>
+</section>
+<section id="logview" hidden>
+<div class="top"><button class="icon" id="back" aria-label="Back to controls"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h2>Log</h2></div>
+<p class="support">Newest first</p>
 <div class="log" id="log"></div>
+<div class="actions"><button id="copy">Copy all</button><button id="clear">Clear</button></div>
+<p class="about" id="about"></p>
+</section>
 </main>
 <dialog id="dlg"><h2 id="dTitle"></h2><p class="support" id="dText"></p><input type="text" id="name" maxlength="24" aria-label="Preset name" autocomplete="off">
 <div class="actions"><button id="cancel">Cancel</button><button id="ok"></button></div></dialog>
@@ -16,7 +28,8 @@
 const $ = id => document.getElementById(id);
 const BANDS = ['80 Hz', '125 Hz', '400 Hz', '1.25 kHz', '4 kHz', '8 kHz'];
 const MODES = [[1, 'Off'], [0, 'Cancellation'], [2, 'Transparency']];
-let s = {eq: [0, 0, 0, 0, 0, 0], presets: [], mine: [], ready: false}, held = -1, act = null;
+let s = {eq: [0, 0, 0, 0, 0, 0], presets: [], mine: [], ready: false}, held = -1, act = null, first = true;
+const anim = [], reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const fmt = v => (v > 0 ? '+' : '') + (v || 0).toFixed(1) + ' dB';
 const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < .01);
 function button(parent, label, fn) {
@@ -32,9 +45,22 @@ const sliders = BANDS.map((label, i) => {
   r.addEventListener('pointercancel', () => { if (held === i) { held = -1; show(i, s.eq[i]); } });
   row.append(l, r, o); $('sliders').append(row); return [r, o];
 });
-function show(i, v) {
-  const [r, o] = sliders[i];
-  r.value = v; r.setAttribute('aria-valuetext', fmt(v)); o.textContent = s.ready ? fmt(v) : '';
+function put(i, v) {
+  const [r, o] = sliders[i], half = Math.round(v * 2) / 2;
+  r.value = v; r.setAttribute('aria-valuetext', fmt(half)); o.textContent = s.ready || s.cached ? fmt(half) : '';
+}
+function show(i, v, glide) {
+  const [r] = sliders[i], from = +r.value;
+  cancelAnimationFrame(anim[i]); r.step = .5;
+  if (!glide || reduce.matches || Math.abs(from - v) < .01) { put(i, v); return; }
+  const t0 = performance.now(), ms = 350;
+  r.step = 'any';
+  const step = now => {
+    const k = Math.min(1, (now - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+    put(i, from + (v - from) * e);
+    if (k < 1) anim[i] = requestAnimationFrame(step); else { r.step = .5; put(i, v); }
+  };
+  anim[i] = requestAnimationFrame(step);
 }
 function hold(b, fn) {
   let t = 0, fired = false; const tap = b.onclick;
@@ -46,7 +72,8 @@ function hold(b, fn) {
 let shape = '';
 function render(n) {
   s = n;
-  $('status').textContent = [s.status, s.hint].filter(Boolean).join(' · '); $('eqHint').textContent = s.eqHint; $('log').textContent = s.log;
+  $('head').textContent = s.head; $('dot').classList.toggle('on', s.state === 2); $('sub').textContent = s.sub;
+  $('log').textContent = s.log; $('about').textContent = 'Gemini xNC ' + s.version + '\nUnofficial. Not affiliated with Devialet.';
   for (const b of $('modes').children) b.setAttribute('aria-pressed', +b.dataset.id === s.mode);
   const all = s.presets.concat(s.mine), key = JSON.stringify(all);
   if (key !== shape) {
@@ -54,9 +81,12 @@ function render(n) {
     all.forEach((p, i) => { const b = button($('presets'), p.name, () => App.curve(JSON.stringify(p.eq)));
       if (i >= s.presets.length) hold(b, () => remove(p.name)); });
   }
-  all.forEach((p, i) => { const b = $('presets').children[i]; b.disabled = !s.ready; b.setAttribute('aria-pressed', s.ready && same(p.eq, s.eq)); });
-  sliders.forEach(([r], i) => { r.disabled = !s.ready; if (held !== i) show(i, s.ready ? s.eq[i] : 0); });
-  $('save').disabled = !s.ready; $('restore').hidden = !(s.ready && s.last);
+  const known = s.ready || s.cached;
+  document.documentElement.classList.toggle('cached', s.cached && !s.ready);
+  all.forEach((p, i) => { const b = $('presets').children[i]; b.disabled = !s.ready; b.setAttribute('aria-pressed', known && same(p.eq, s.eq)); });
+  sliders.forEach(([r], i) => { r.disabled = !s.ready; if (held !== i) show(i, known ? s.eq[i] : 0, !first); });
+  $('save').disabled = !s.ready; $('restore').classList.toggle('gone', !(s.ready && s.last));
+  first = false;
 }
 function theme(light) { document.documentElement.classList.toggle('light', light); }
 function ask(title, text, ok, named, fn) {
@@ -73,5 +103,10 @@ $('ok').onclick = () => { if (act && act()) $('dlg').close(); };
 $('cancel').onclick = () => $('dlg').close();
 $('name').onkeydown = e => { if (e.key === 'Enter') $('ok').click(); };
 $('restore').onclick = () => App.restore();
+function showLog(on) { $('controls').hidden = on; $('logview').hidden = !on; App.view(on ? 1 : 0); window.scrollTo(0, 0); }
+$('menu').onclick = () => showLog(true);
+$('back').onclick = () => showLog(false);
+$('copy').onclick = () => App.copyLog();
+$('clear').onclick = () => App.clearLog();
 App.ready();
 </script></body></html>

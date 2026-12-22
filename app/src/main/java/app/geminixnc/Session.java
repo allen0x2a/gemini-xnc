@@ -5,15 +5,22 @@ import java.util.*;
 /**
  * Runs one Bluetooth operation at a time on an open connection. No Android classes, so it can be tested off-device.
  * Writes only to: MODE, GAIN, INDEX and APPLY, in the forms the Devialet app itself uses, and only when asked:
- * opening a connection reads the mode and the EQ and changes nothing.
+ * opening a connection reads the mode, the battery levels and the EQ and changes nothing (enabling battery
+ * notifications is a standard descriptor write that the Devialet app does too).
  */
 final class Session {
     static UUID id(String s) { return UUID.fromString("0000" + s + "-0000-0000-6465-7669616c6574"); }
     static final UUID SERVICE = id("d805"), MODE = id("da03"), GAIN = id("da05"), INDEX = id("da10"), APPLY = id("da0b");
+    static final UUID BATTERY = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");   // standard Battery Level, uint8 percent
+    static final UUID[] PARTS = {id("d801"), id("d802"), id("d803")};                     // left earbud, right earbud, case
+    static final UUID CASE_STATUS = id("da0f");   // in the case service; bit0 right docked, bit1 left docked, bit2/3 charging, bit4 case charging
+    static final String[] PART_NAMES = {"L", "R", "Case"};
 
     interface Link {
         boolean write(UUID c, byte[] v);
         boolean read(UUID c);
+        boolean read(UUID service, UUID c);
+        boolean subscribe(UUID service, UUID c);   // false: not offered; the session just moves on
     }
     interface Host {
         void note(String s);
@@ -21,15 +28,16 @@ final class Session {
         void modeResult(int asked, int reported);   // asked is -1 for a plain readout
         void eqChanged();
         void eqProblem(String why);
+        void battery(int part, int level);   // part: index into PARTS, or 3 for the case-status bits; -1 for unknown
         void idle();
         void broken(String why);
     }
 
     private static final class Op {
-        final UUID c; final byte[] v; final int kind, band; final float expect;
-        Op(UUID c, byte[] v, int kind, int band, float expect) { this.c = c; this.v = v; this.kind = kind; this.band = band; this.expect = expect; }
+        final UUID svc, c; final byte[] v; final int kind, band; final float expect;
+        Op(UUID svc, UUID c, byte[] v, int kind, int band, float expect) { this.svc = svc; this.c = c; this.v = v; this.kind = kind; this.band = band; this.expect = expect; }
     }
-    private static final int PLAIN = 0, MODE_CHECK = 1, LOAD = 2, CHECK = 3, OPEN = 4, CLOSE = 5;
+    private static final int PLAIN = 0, MODE_CHECK = 1, LOAD = 2, CHECK = 3, OPEN = 4, CLOSE = 5, BATT = 6, SUB = 7;
 
     final Link link; final Host host; final boolean hasEq;
     final float[] target = new float[6];
@@ -38,7 +46,8 @@ final class Session {
     private final ArrayDeque<Op> queue = new ArrayDeque<Op>();
     private Op now;
     private int want = -1;
-    private boolean ask, load, all;
+    private boolean ask, load, all, batt;
+    private final boolean[] watch = new boolean[3];
     private final boolean[] dirty = new boolean[6];
     private final float[] got = new float[6];
 
@@ -49,6 +58,13 @@ final class Session {
     // ---- requests ----
     void setMode(int m) { want = m; pump(); }
     void readMode() { ask = true; pump(); }
+    /** Read each present part's battery once and subscribe to its changes; absent parts are reported unknown. */
+    void watchBattery(boolean left, boolean right, boolean casing) {
+        watch[0] = left; watch[1] = right; watch[2] = casing;
+        for (int i = 0; i < 3; i++) if (!watch[i]) host.battery(i, -1);
+        if (!casing) host.battery(3, -1);
+        batt = left || right || casing; pump();
+    }
     void loadEq() { if (hasEq) load = true; pump(); }
     void setAll(float[] v) {
         if (!hasEq || !eqKnown) return;
@@ -61,13 +77,13 @@ final class Session {
     }
     boolean busy() { return now != null || !queue.isEmpty() || pending(); }
     private boolean pending() {
-        if (want >= 0 || ask || load || all || txOpen) return true;
+        if (want >= 0 || ask || batt || load || all || txOpen) return true;
         for (boolean d : dirty) if (d) return true;
         return false;
     }
 
     // ---- engine ----
-    private void add(UUID c, byte[] v, int kind, int band, float expect) { queue.add(new Op(c, v, kind, band, expect)); }
+    private void add(UUID c, byte[] v, int kind, int band, float expect) { queue.add(new Op(null, c, v, kind, band, expect)); }
     private static byte[] b(int v) { return new byte[]{(byte) v}; }
     private void readBand(int i, int kind, float expect) {
         add(INDEX, b(i), PLAIN, i, 0);
@@ -83,6 +99,16 @@ final class Session {
         } else if (ask) {
             ask = false;
             add(MODE, null, MODE_CHECK, 0, -1);
+        } else if (batt) {
+            batt = false;
+            for (int i = 0; i < 3; i++) if (watch[i]) {
+                queue.add(new Op(PARTS[i], BATTERY, null, BATT, i, 0));
+                queue.add(new Op(PARTS[i], BATTERY, null, SUB, i, 0));
+            }
+            if (watch[2]) {                  // the case level is only current while a bud is docked
+                queue.add(new Op(PARTS[2], CASE_STATUS, null, BATT, 3, 0));
+                queue.add(new Op(PARTS[2], CASE_STATUS, null, SUB, 3, 0));
+            }
         } else if (load) {
             load = false;
             for (int i = 0; i < 6; i++) readBand(i, LOAD, 0);
@@ -107,7 +133,11 @@ final class Session {
         now = queue.poll();
         if (now == null) { host.idle(); return; }
         if (now.kind == OPEN) txOpen = true;
-        boolean ok = now.v == null ? link.read(now.c) : link.write(now.c, now.v);
+        if (now.kind == SUB) {
+            if (!link.subscribe(now.svc, now.c)) { now = null; pump(); } else host.started();
+            return;
+        }
+        boolean ok = now.v != null ? link.write(now.c, now.v) : now.svc != null ? link.read(now.svc, now.c) : link.read(now.c);
         if (!ok) { host.broken("couldn't send"); return; }
         host.started();
     }
@@ -120,11 +150,26 @@ final class Session {
         pump();
     }
 
+    void onDescriptorWrite(UUID c, int status) {
+        if (now == null || now.kind != SUB || !now.c.equals(c)) return;
+        now = null;                          // a refused subscription only means no live updates
+        pump();
+    }
+
+    void onNotify(UUID service, UUID c, byte[] v) {
+        if (CASE_STATUS.equals(c) && PARTS[2].equals(service)) host.battery(3, level(v));
+        if (!BATTERY.equals(c)) return;
+        for (int i = 0; i < 3; i++) if (PARTS[i].equals(service)) host.battery(i, level(v));
+    }
+    private static int level(byte[] v) { return v == null || v.length == 0 ? -1 : v[0] & 255; }
+
     void onRead(UUID c, int status, byte[] v) {
-        if (now == null || now.v != null || !now.c.equals(c)) return;
+        if (now == null || now.v != null || now.kind == SUB || !now.c.equals(c)) return;
         Op o = now; now = null;
         if (status != 0) { refused(o, status); pump(); return; }
-        if (o.kind == MODE_CHECK) {
+        if (o.kind == BATT) {
+            host.battery(o.band, level(v));
+        } else if (o.kind == MODE_CHECK) {
             host.modeResult((int) o.expect, v == null || v.length == 0 ? -1 : v[0]);
         } else {
             float db = Eq.decode(o.band, v);
@@ -152,6 +197,7 @@ final class Session {
     }
 
     private void refused(Op o, int status) {
+        if (o.kind == BATT) { host.battery(o.band, -1); return; }    // a bud in the case, say; carry on
         queue.clear();                       // if a multi-band update is open, plan() closes it next
         if (o.c.equals(MODE)) host.modeResult((int) o.expect, -1);   // -1 if the readout itself was refused
         else host.eqProblem("EQ change refused, code " + status);

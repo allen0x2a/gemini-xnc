@@ -9,7 +9,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-F2F2F2"></a>
 </p>
 
-<p align="center"><img src="docs/screenshot.jpg" width="360" alt="Gemini xNC on a phone: Off, Cancellation and Transparency buttons, six EQ presets and six sliders"></p>
+<p align="center"><img src="docs/screenshot.jpg" width="360" alt="Gemini xNC on a phone: connection and battery line, Off, Cancellation and Transparency buttons, six EQ presets and six sliders"></p>
 
 
 The Devialet Gemini app offers two noise modes for the Gemini II earbuds. The earbuds themselves support three.
@@ -25,7 +25,7 @@ You’ll need a phone running Android 12 or later and a pair of Devialet Gemini 
 2. Connect the earbuds to your phone for audio.
 3. Open Gemini xNC and grant the **Nearby devices** permission.
 
-When it opens, Gemini xNC connects to the earbuds, reads the current noise mode and equalizer settings, and shows them. It changes nothing until you tap a button. The earbuds may switch back to noise cancellation after you put them in the case. If they do, open Gemini xNC and tap **Off** again.
+When it opens, Gemini xNC shows the last state it saw, connects to the earbuds, and reads the current noise mode, battery levels and equalizer settings. Anything that differs eases into place. It changes nothing until you tap a button. The header shows the left, right and case battery; the case level is only available while a bud is in it, otherwise it reads N/A. The menu button at the top right opens a log of everything the app did, which you can copy. The earbuds may switch back to noise cancellation after you put them in the case. If they do, open Gemini xNC and tap **Off** again.
 
 You can switch between **Off**, **Transparency**, and **Noise Cancellation** while music is playing. The six-band equalizer comes with six presets. You can also adjust each band from −6 to +6 dB and save your own presets.
 

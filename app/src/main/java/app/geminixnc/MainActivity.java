@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.bluetooth.*;
 import android.bluetooth.le.*;
 import android.content.*;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.content.res.Configuration;
@@ -29,7 +30,10 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
     final Handler ui = new Handler(Looper.getMainLooper());      // Bluetooth steps; cleared whenever a connection ends
     final Handler taps = new Handler(Looper.getMainLooper());    // screen input; never cleared
     final LinkedList<String> lines = new LinkedList<String>();
-    String status = "Starting", hint = "", eqHint = "";
+    String status = "Connecting", hint = "", lastBatt = "";
+    String modeMsg, version = "";        // modeMsg shows in the header while a tap is unconfirmed
+    final int[] batt = {-1, -1, -1, -1}; // left, right, case, case-status bits; -1 unknown
+    boolean logOpen;
     WebView web;
     boolean pageReady;
     SharedPreferences prefs;
@@ -47,6 +51,13 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("p", 0);
+        mode = prefs.getInt("mode", -1);                 // what was shown last time; only the earbuds' answer changes it
+        String[] saved = prefs.getString("batt", "").split(",");
+        for (int i = 0; i < 4 && i < saved.length; i++) try { batt[i] = Integer.parseInt(saved[i]); } catch (NumberFormatException ignored) { }
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            version = pi.versionName + " (build " + pi.getLongVersionCode() + ")";
+        } catch (PackageManager.NameNotFoundException ignored) { }
         BluetoothManager m = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         adapter = m == null ? null : m.getAdapter();
 
@@ -92,13 +103,19 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
 
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); theme(); }
 
+    @Override public void onBackPressed() {
+        if (logOpen) { logOpen = false; web.evaluateJavascript("showLog(false)", null); }
+        else super.onBackPressed();
+    }
+
     /** What the page can ask for. Calls arrive on another thread. */
     final class Bridge {
         void go(final Runnable r) { taps.post(r); }
         @JavascriptInterface public void ready() { go(new Runnable() { @Override public void run() { pageReady = true; theme(); paint(); } }); }
         @JavascriptInterface public void mode(final int m) { go(new Runnable() { @Override public void run() { if (m >= 0 && m < 3) pick(m); } }); }
         @JavascriptInterface public void band(final int b, final double db) { go(new Runnable() { @Override public void run() {
-            if (b < 0 || b > 5 || session == null || !session.eqKnown) { paint(); return; }
+            if (b < 0 || b > 5) return;
+            if (session == null || !session.eqKnown) { note("Slider ignored: not connected yet"); return; }
             session.setBand(b, (float) db);
             remember();
             paint();
@@ -110,10 +127,19 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
             if (v != null && !name.isEmpty()) store(name, v);
         } }); }
         @JavascriptInterface public void remove(final String name) { go(new Runnable() { @Override public void run() { store(name, null); } }); }
+        @JavascriptInterface public void view(final int log) { go(new Runnable() { @Override public void run() { logOpen = log == 1; } }); }
+        @JavascriptInterface public void clearLog() { go(new Runnable() { @Override public void run() { lines.clear(); paint(); } }); }
+        @JavascriptInterface public void copyLog() { go(new Runnable() { @Override public void run() {
+            StringBuilder t = new StringBuilder();
+            for (String l : lines) t.append(l).append('\n');
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Gemini xNC log", t.toString()));
+        } }); }
     }
 
     void pick(int m) {
         want = mode = m;
+        modeMsg = "Switching to " + NAMES[m];
         audioRetries = 0;
         if (session != null && gatt != null) { say("Switching to " + NAMES[m], ""); session.setMode(m); }
         else begin();
@@ -134,7 +160,6 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
 
     void paint() {
         boolean ready = session != null && gatt != null && session.eqKnown;
-        if (!ready) eqHint = "Available while the earbuds are connected for audio.";
         if (!pageReady) return;
         try {
             JSONArray built = new JSONArray(), mine = new JSONArray();
@@ -147,9 +172,16 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
             }
             StringBuilder text = new StringBuilder();
             for (String l : lines) text.append(l).append('\n');
-            float[] last = lastEq();
-            JSONObject o = new JSONObject().put("status", status).put("hint", hint).put("eqHint", eqHint).put("mode", mode)
-                    .put("ready", ready).put("eq", json(ready ? session.target : Eq.PRESETS[0])).put("presets", built).put("mine", mine)
+            float[] last = lastEq(), shown = parse(prefs.getString("shown", ""));
+            boolean cached = !ready && shown != null;
+            int state = session != null && gatt != null ? 2 : gatt != null || scanner != null ? 1 : 0;
+            boolean working = state == 1 || status.equals("Connecting") || status.equals("Reconnecting");
+            String head = "Devialet Gemini " + (state == 2 ? "Connected" : !working ? "Not connected" : scanner != null ? "Searching" : status);
+            boolean haveBatt = batt[0] >= 0 || batt[1] >= 0 || batt[2] >= 0;
+            String sub = state == 2 ? (modeMsg != null ? modeMsg : battLine())
+                    : working ? (haveBatt ? battLine() : hint) : join(status, hint);
+            JSONObject o = new JSONObject().put("state", state).put("head", head).put("sub", sub).put("version", version).put("mode", mode)
+                    .put("ready", ready).put("cached", cached).put("eq", json(ready ? session.target : cached ? shown : Eq.PRESETS[0])).put("presets", built).put("mine", mine)
                     .put("last", ready && last != null && !Eq.same(session.target, last)).put("log", text.toString());
             // JSON may hold two line separators that older JavaScript rejects
             web.evaluateJavascript("render(" + o.toString().replace("\u2028", " ").replace("\u2029", " ") + ")", null);
@@ -162,10 +194,21 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
         paint();
     }
     void say(String s, String h) { status = s; hint = h; note(s); }
+    static String join(String a, String b) { return b == null || b.isEmpty() ? a : a + " · " + b; }
+    String battLine() {
+        StringBuilder t = new StringBuilder();
+        boolean docked = batt[3] >= 0 && (batt[3] & 3) != 0;          // the case only reports while a bud sits in it
+        for (int i = 0; i < 3; i++) {
+            int v = i == 2 && !docked ? -1 : batt[i];
+            t.append(i == 0 ? "" : " · ").append(Session.PART_NAMES[i]).append(' ').append(v < 0 ? "N/A" : v + "%");
+        }
+        return t.toString();
+    }
 
     // ---- EQ curves ----
     void apply(float[] v) {
-        if (v == null || session == null || !session.eqKnown) return;
+        if (v == null) return;
+        if (session == null || !session.eqKnown) { note("Preset ignored: not connected yet"); return; }
         session.setAll(v);
         remember();
         paint();
@@ -308,7 +351,8 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
 
     void connect(BluetoothDevice d, boolean audio) {
         overAudio = audio;
-        say("Connecting", audio ? "Using the audio connection." : "This takes a few seconds.");
+        status = "Connecting"; hint = audio ? "Using the audio connection." : "This takes a few seconds.";
+        note(audio ? "Connecting over the audio link" : "Connecting over the case link");
         gatt = d.connectGatt(this, false, gattCallback, audio ? BluetoothDevice.TRANSPORT_BREDR : BluetoothDevice.TRANSPORT_LE);
         timer(CONNECT_MS);
     }
@@ -344,6 +388,8 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
                 if (overAudio && !eq) note("EQ controls not offered");
                 session = new Session(MainActivity.this, MainActivity.this, eq, txOpen);
                 if (want >= 0) session.setMode(want); else session.readMode();   // show what they have unless you asked for a change
+                if (session != null) session.watchBattery(find(Session.PARTS[0], Session.BATTERY) != null,
+                        find(Session.PARTS[1], Session.BATTERY) != null, find(Session.PARTS[2], Session.BATTERY) != null);
                 if (session != null) session.loadEq();
             } });
         }
@@ -354,10 +400,19 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
             final byte[] v = c.getValue() == null ? null : c.getValue().clone();
             on(g, new Runnable() { @Override public void run() { if (session != null) session.onRead(c.getUuid(), st, v); } });
         }
+        @Override public void onDescriptorWrite(final BluetoothGatt g, final BluetoothGattDescriptor d, final int st) {
+            on(g, new Runnable() { @Override public void run() { if (session != null) session.onDescriptorWrite(d.getCharacteristic().getUuid(), st); } });
+        }
+        @Override public void onCharacteristicChanged(final BluetoothGatt g, final BluetoothGattCharacteristic c) {
+            final byte[] v = c.getValue() == null ? null : c.getValue().clone();
+            final UUID svc = c.getService() == null ? null : c.getService().getUuid();
+            on(g, new Runnable() { @Override public void run() { if (session != null && svc != null) session.onNotify(svc, c.getUuid(), v); } });
+        }
     };
 
-    BluetoothGattCharacteristic find(UUID id) {
-        BluetoothGattService s = gatt == null ? null : gatt.getService(Session.SERVICE);
+    BluetoothGattCharacteristic find(UUID id) { return find(Session.SERVICE, id); }
+    BluetoothGattCharacteristic find(UUID service, UUID id) {
+        BluetoothGattService s = gatt == null ? null : gatt.getService(service);
         return s == null ? null : s.getCharacteristic(id);
     }
 
@@ -369,9 +424,24 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
         c.setValue(v);
         return gatt.writeCharacteristic(c);
     }
-    @Override public boolean read(UUID id) {
-        BluetoothGattCharacteristic c = find(id);
+    @Override public boolean read(UUID id) { return read(Session.SERVICE, id); }
+    @Override public boolean read(UUID service, UUID id) {
+        BluetoothGattCharacteristic c = find(service, id);
         return c != null && gatt.readCharacteristic(c);
+    }
+    @Override public boolean subscribe(UUID service, UUID id) {
+        BluetoothGattCharacteristic c = find(service, id);
+        if (c == null || (c.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY) == 0) return false;
+        BluetoothGattDescriptor d = c.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"));
+        if (d == null || !gatt.setCharacteristicNotification(c, true)) return false;
+        d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+        return gatt.writeDescriptor(d);
+    }
+    @Override public void battery(int part, int level) {
+        batt[part] = level;
+        prefs.edit().putString("batt", batt[0] + "," + batt[1] + "," + batt[2] + "," + batt[3]).apply();
+        String line = battLine();
+        if (!line.equals(lastBatt)) { lastBatt = line; note("Battery: " + line); } else paint();
     }
     @Override public void started() { timer(OP_MS); }
     @Override public void broken(final String why) {
@@ -380,23 +450,27 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
     }
     @Override public void modeResult(int askedFor, int reported) {
         boolean known = reported >= 0 && reported < 3;
-        if (known) mode = reported;
+        if (known) { mode = reported; prefs.edit().putInt("mode", reported).apply(); }
         if (askedFor < 0) {                   // readout on open: nothing was changed
-            if (known) { status = NAMES[reported]; hint = "Reported by the earbuds"; note(NAMES[reported] + " reported"); }
-            else say("Couldn't read the mode", "Tap a mode to set it.");
+            if (known) { modeMsg = null; status = NAMES[reported]; hint = "Reported by the earbuds"; note(NAMES[reported] + " reported"); }
+            else { modeMsg = "Couldn't read the mode · Tap a mode to set it."; say("Couldn't read the mode", "Tap a mode to set it."); }
             return;
         }
         want = -1;
+        modeMsg = null;                       // the highlighted button already shows the real mode; details go to the log
         if (reported == askedFor) {
             audioRetries = 0;
             status = NAMES[reported];
             hint = overAudio ? "Confirmed by the earbuds"
                     : "Confirmed by the earbuds. If audio doesn't start, connect them in Bluetooth settings.";
             note(NAMES[reported] + " confirmed");
-        } else say("Mode didn't change", known ? "The earbuds report " + NAMES[reported] + ". Tap a mode to try again." : "Tap a mode to try again.");
+        } else { status = "Mode didn't change"; hint = ""; note("Mode didn't change" + (known ? ": the earbuds report " + NAMES[reported] : "")); }
     }
-    @Override public void eqChanged() { eqHint = "Changes are sent when you let go of a slider"; paint(); }
-    @Override public void eqProblem(String why) { eqHint = why; note(why); }
+    @Override public void eqChanged() {
+        if (session != null && session.eqKnown) prefs.edit().putString("shown", json(session.target).toString()).apply();
+        paint();
+    }
+    @Override public void eqProblem(String why) { note(why); }
     @Override public void idle() {
         ui.removeCallbacks(timeout);
         if (session == null) return;

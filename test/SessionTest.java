@@ -5,6 +5,7 @@ public class SessionTest {
     static String hex(byte[] v){StringBuilder s=new StringBuilder();for(byte b:v)s.append(String.format("%02x",b));return s.toString();}
     static class Fake implements Session.Link, Session.Host {
         Map<Integer,byte[]> bands=new HashMap<>(); int idx,mode=2,apply; List<String> wire=new ArrayList<>(),notes=new ArrayList<>();
+        int[] batt={100,100,24},seen={-9,-9,-9,-9}; int refuseBatt=-1,caseBits=2;
         ArrayDeque<Runnable> q=new ArrayDeque<>(); Session s; int refuseGain=-1,gainWrites; boolean refuseMode; boolean ignore; int modeRep=-9,modeAsk=-9; String prob; int idles;
         Fake(){for(int i=0;i<6;i++)bands.put(Eq.HZ[i],Eq.encode(i,Eq.PRESETS[2][i]));}
         public boolean write(UUID c,byte[] v){String n=c.toString().substring(4,8);wire.add(n+"="+hex(v));int st=0;
@@ -12,6 +13,12 @@ public class SessionTest {
             else if(gainWrites++==refuseGain)st=3;else if(!ignore)bands.put((v[2]&255)|(v[3]&255)<<8,v);
             final int f=st;q.add(()->s.onWrite(c,f));return true;}
         public boolean read(UUID c){byte[] v=c.equals(Session.MODE)?new byte[]{(byte)mode}:bands.get(Eq.HZ[idx]);q.add(()->s.onRead(c,0,v));return true;}
+        int part(UUID svc){for(int i=0;i<3;i++)if(Session.PARTS[i].equals(svc))return i;throw new AssertionError("unknown service");}
+        public boolean read(UUID svc,UUID c){int p=c.equals(Session.CASE_STATUS)?3:part(svc);wire.add("batt"+p);
+            if(p==3){q.add(()->s.onRead(c,0,new byte[]{(byte)caseBits}));return true;}
+            if(p==refuseBatt)q.add(()->s.onRead(c,2,null));else q.add(()->s.onRead(c,0,new byte[]{(byte)batt[p]}));return true;}
+        public boolean subscribe(UUID svc,UUID c){int p=c.equals(Session.CASE_STATUS)?3:part(svc);wire.add("sub"+p);if(p==2)return false;q.add(()->s.onDescriptorWrite(c,0));return true;}
+        public void battery(int p,int l){seen[p]=l;}
         void run(){while(!q.isEmpty())q.poll().run();}
         public void note(String n){notes.add(n);} public void started(){} public void modeResult(int a,int r){modeAsk=a;modeRep=r;} public void eqChanged(){}
         public void eqProblem(String w){prob=w;} public void idle(){idles++;} public void broken(String w){throw new RuntimeException(w);}
@@ -38,6 +45,13 @@ public class SessionTest {
         f=go(true);f.apply=1;f.s.setMode(1);f.run();ck(f.wire.get(0).equals("da0b=00")&&f.apply==0&&f.mode==1,"dropped mid-preset: closed first on reconnect");
         f=go(false);f.s.loadEq();f.run();f.ignore=true;f.s.setBand(1,-3);f.run();ck(f.prob!=null&&f.s.target[1]==4&&!f.s.busy(),"ignored change: reported, slider returns to real value");
         f=go(false);f.refuseMode=true;f.s.setMode(1);f.run();ck(f.modeAsk==1&&f.modeRep==-1&&!f.s.busy(),"refused mode write: reported against the asked mode");
+        f=go(false);f.s.readMode();f.s.watchBattery(true,true,true);f.s.loadEq();f.run();
+        ck(f.seen[0]==100&&f.seen[1]==100&&f.seen[2]==24&&f.seen[3]==2&&f.s.eqKnown,"battery: left, right, case and case status read, then EQ");
+        ck(String.join(" ",f.wire).equals("batt0 sub0 batt1 sub1 batt2 sub2 batt3 sub3 da10=00 da10=01 da10=02 da10=03 da10=04 da10=05"),"battery: reads and subscribes before the EQ; a missing subscription is skipped");
+        f=go(false);f.refuseBatt=1;f.s.watchBattery(true,true,false);f.s.loadEq();f.run();
+        ck(f.seen[0]==100&&f.seen[1]==-1&&f.seen[2]==-1&&f.seen[3]==-1&&f.s.eqKnown&&!f.s.busy(),"battery: refused or absent part reads N/A, EQ still loads");
+        f=go(false);f.s.onNotify(Session.PARTS[2],Session.CASE_STATUS,new byte[]{(byte)0x13});ck(f.seen[3]==0x13,"battery: case status notification is passed through");
+        f=go(false);f.s.onNotify(Session.PARTS[2],Session.BATTERY,new byte[]{(byte)57});ck(f.seen[2]==57,"battery: notification updates the case level");
         System.out.println(f.prob);
     }
 }
