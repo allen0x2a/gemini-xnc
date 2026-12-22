@@ -118,7 +118,7 @@ The user interface is written in HTML and CSS and is located in `app/src/main/as
 
 Before releasing Gemini xNC, I contacted Devialet customer support to ask how to enable the earbuds' neutral mode, or to file it as a feature request. Instead, I was directed to Devialet's support chatbot, which offered no actionable guidance.
 
-Devialet, if you’re reading this, please add an **Off** button. I’d happily retire that part of Gemini xNC.
+Devialet, if you’re reading this, please add a noise cancelling **Off** button in the App.
 
 ## Credits
 
