@@ -102,6 +102,16 @@ javac -d build/t \
 java -cp build/t app.geminixnc.SessionTest
 ```
 
+### Building on NixOS
+
+`shell.nix` provides JDK 17 and an Android SDK with platform 35 and build-tools 34 and 35. It accepts the Android SDK license and allows unfree packages for that shell only. Gradle still downloads itself and the Android Gradle plugin on the first run.
+
+```sh
+nix-shell --run './gradlew assembleDebug'
+```
+
+The APK lands in `app/build/outputs/apk/debug/`.
+
 The user interface is written in HTML and CSS and is located in `app/src/main/assets`. [PROTOCOL.md](https://github.com/allen0x2a/gemini-xnc/blob/main/PROTOCOL.md) describes the Bluetooth messages exchanged between the app and the earbuds.
 
 ## A note for Devialet
