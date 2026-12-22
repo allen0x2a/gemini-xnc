@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Gemini xNC</title><link rel="stylesheet" href="style.css">
+<style>main{max-width:720px;margin:auto;padding:32px 18px 24px}#eqTitle{margin-top:28px}#sliders{margin:14px 0}#restore{margin-top:8px}</style></head><body><main>
+<h2>Noise cancellation</h2><p class="support" id="status" aria-live="polite">Starting</p>
+<div class="grid" id="modes" role="group" aria-label="Noise cancellation"></div>
+<h2 id="eqTitle">Equalizer</h2><p class="support" id="eqHint"></p>
+<div class="grid" id="presets"></div><div id="sliders"></div>
+<button class="wide" id="save">Save as preset</button><button class="wide" id="restore" hidden>Restore my last EQ</button>
+<div class="log" id="log"></div>
+</main>
+<dialog id="dlg"><h2 id="dTitle"></h2><p class="support" id="dText"></p><input type="text" id="name" maxlength="24" aria-label="Preset name" autocomplete="off">
+<div class="actions"><button id="cancel">Cancel</button><button id="ok"></button></div></dialog>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const BANDS = ['80 Hz', '125 Hz', '400 Hz', '1.25 kHz', '4 kHz', '8 kHz'];
+const MODES = [[1, 'Off'], [0, 'Cancellation'], [2, 'Transparency']];
+let s = {eq: [0, 0, 0, 0, 0, 0], presets: [], mine: [], ready: false}, held = -1, act = null;
+const fmt = v => (v > 0 ? '+' : '') + (v || 0).toFixed(1) + ' dB';
+const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < .01);
+function button(parent, label, fn) {
+  const b = document.createElement('button'); b.textContent = label; b.onclick = fn; parent.append(b); return b;
+}
+MODES.forEach(([id, label]) => button($('modes'), label, () => App.mode(id)).dataset.id = id);
+const sliders = BANDS.map((label, i) => {
+  const row = document.createElement('div'), l = document.createElement('label'), r = document.createElement('input'), o = document.createElement('output');
+  row.className = 'slider'; l.textContent = label; l.htmlFor = r.id = 'b' + i;
+  Object.assign(r, {type: 'range', min: -6, max: 6, step: .5, value: 0});
+  r.oninput = () => { held = i; show(i, +r.value); };
+  r.onchange = () => { held = -1; App.band(i, +r.value); };
+  r.addEventListener('pointercancel', () => { if (held === i) { held = -1; show(i, s.eq[i]); } });
+  row.append(l, r, o); $('sliders').append(row); return [r, o];
+});
+function show(i, v) {
+  const [r, o] = sliders[i];
+  r.value = v; r.setAttribute('aria-valuetext', fmt(v)); o.textContent = s.ready ? fmt(v) : '';
+}
+function hold(b, fn) {
+  let t = 0, fired = false; const tap = b.onclick;
+  b.addEventListener('pointerdown', () => { fired = false; t = setTimeout(() => { fired = true; fn(); }, 550); });
+  for (const e of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(e, () => clearTimeout(t));
+  b.oncontextmenu = e => e.preventDefault();
+  b.onclick = () => { if (!fired) tap(); };
+}
+let shape = '';
+function render(n) {
+  s = n;
+  $('status').textContent = [s.status, s.hint].filter(Boolean).join(' · '); $('eqHint').textContent = s.eqHint; $('log').textContent = s.log;
+  for (const b of $('modes').children) b.setAttribute('aria-pressed', +b.dataset.id === s.mode);
+  const all = s.presets.concat(s.mine), key = JSON.stringify(all);
+  if (key !== shape) {
+    shape = key; $('presets').replaceChildren();
+    all.forEach((p, i) => { const b = button($('presets'), p.name, () => App.curve(JSON.stringify(p.eq)));
+      if (i >= s.presets.length) hold(b, () => remove(p.name)); });
+  }
+  all.forEach((p, i) => { const b = $('presets').children[i]; b.disabled = !s.ready; b.setAttribute('aria-pressed', s.ready && same(p.eq, s.eq)); });
+  sliders.forEach(([r], i) => { r.disabled = !s.ready; if (held !== i) show(i, s.ready ? s.eq[i] : 0); });
+  $('save').disabled = !s.ready; $('restore').hidden = !(s.ready && s.last);
+}
+function theme(light) { document.documentElement.classList.toggle('light', light); }
+function ask(title, text, ok, named, fn) {
+  $('dTitle').textContent = title; $('dText').textContent = text; $('ok').textContent = ok;
+  $('name').hidden = !named; $('name').value = ''; act = fn; $('dlg').showModal();
+}
+function remove(name) { ask(`Delete "${name}"?`, 'The current sound stays as it is.', 'Delete', false, () => { App.remove(name); return true; }); }
+$('save').onclick = () => { const eq = JSON.stringify(s.eq); ask('Save as preset', 'Hold a saved preset to delete it.', 'Save', true, () => {
+  const n = $('name').value.trim();
+  if (!n) { $('dText').textContent = 'Enter a name first.'; return false; }
+  if (s.presets.some(p => p.name.toLowerCase() === n.toLowerCase())) { $('dText').textContent = 'That name is taken by a built-in preset.'; return false; }
+  App.save(n, eq); return true; }); };
+$('ok').onclick = () => { if (act && act()) $('dlg').close(); };
+$('cancel').onclick = () => $('dlg').close();
+$('name').onkeydown = e => { if (e.key === 'Enter') $('ok').click(); };
+$('restore').onclick = () => App.restore();
+App.ready();
+</script></body></html>

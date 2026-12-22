@@ -1,0 +1,41 @@
+package app.geminixnc;
+import java.util.*;
+/** Fake earbuds; compares traffic with bytes captured from the Devialet app. Run: java -ea app.geminixnc.SessionTest */
+public class SessionTest {
+    static String hex(byte[] v){StringBuilder s=new StringBuilder();for(byte b:v)s.append(String.format("%02x",b));return s.toString();}
+    static class Fake implements Session.Link, Session.Host {
+        Map<Integer,byte[]> bands=new HashMap<>(); int idx,mode=2,apply; List<String> wire=new ArrayList<>(),notes=new ArrayList<>();
+        ArrayDeque<Runnable> q=new ArrayDeque<>(); Session s; int refuseGain=-1,gainWrites; boolean ignore; int modeRep=-9; String prob; int idles;
+        Fake(){for(int i=0;i<6;i++)bands.put(Eq.HZ[i],Eq.encode(i,Eq.PRESETS[2][i]));}
+        public boolean write(UUID c,byte[] v){String n=c.toString().substring(4,8);wire.add(n+"="+hex(v));int st=0;
+            if(c.equals(Session.MODE))mode=v[0];else if(c.equals(Session.INDEX))idx=v[0];else if(c.equals(Session.APPLY))apply=v[0];
+            else if(gainWrites++==refuseGain)st=3;else if(!ignore)bands.put((v[2]&255)|(v[3]&255)<<8,v);
+            final int f=st;q.add(()->s.onWrite(c,f));return true;}
+        public boolean read(UUID c){byte[] v=c.equals(Session.MODE)?new byte[]{(byte)mode}:bands.get(Eq.HZ[idx]);q.add(()->s.onRead(c,0,v));return true;}
+        void run(){while(!q.isEmpty())q.poll().run();}
+        public void note(String n){notes.add(n);} public void started(){} public void modeResult(int a,int r){modeRep=r;} public void eqChanged(){}
+        public void eqProblem(String w){prob=w;} public void idle(){idles++;} public void broken(String w){throw new RuntimeException(w);}
+    }
+    static Fake go(boolean tx){Fake f=new Fake();f.s=new Session(f,f,true,tx);return f;}
+    static void ck(boolean b,String m){if(!b)throw new AssertionError(m);System.out.println("ok  "+m);}
+    public static void main(String[] a){
+        String[] cap={"00005000 00007d00 00009001 0000e204 0000a00f 0000401f","00005000 80027d00 00049001 0004e204 0000a00f 0000401f","00055000 00047d00 80029001 80ffe204 0001a00f 00ff401f","00005000 00007d00 00009001 00ffe204 0001a00f 8005401f","80055000 00ff7d00 00ff9001 00fee204 00ffa00f 8005401f","80fe5000 00047d00 80029001 80fee204 8000a00f 8001401f"};
+        for(int p=0;p<6;p++){StringBuilder s=new StringBuilder();for(int i=0;i<6;i++)s.append(i>0?" ":"").append(hex(Eq.encode(i,Eq.PRESETS[p][i])));ck(s.toString().equals(cap[p]),"preset bytes match capture: "+Eq.NAMES[p]);}
+        ck(hex(Eq.encode(0,-6)).equals("00fa5000")&&hex(Eq.encode(5,99)).equals("0006401f"),"limits match capture and clamp");
+        for(int i=0;i<6;i++)for(int k=0;k<=24;k++)if(Eq.decode(i,Eq.encode(i,(k-12)/2f))!=(k-12)/2f)throw new AssertionError();
+        Fake f=go(false);f.s.setMode(1);f.s.loadEq();f.run();
+        ck(f.mode==1&&f.modeRep==1&&f.s.eqKnown&&Eq.same(f.s.target,Eq.PRESETS[2]),"open: sets Off, then reads EQ (Bass)");
+        ck(f.wire.toString().equals("[da03=01, da10=00, da10=01, da10=02, da10=03, da10=04, da10=05]"),"open: writes only mode and read cursor");
+        f.wire.clear();f.s.setAll(Eq.PRESETS[1]);f.run();
+        ck(String.join(" ",f.wire.subList(0,8)).equals("da0b=01 da05=00005000 da05=80027d00 da05=00049001 da05=0004e204 da05=0000a00f da05=0000401f da0b=00"),"preset: same eight writes as Devialet app");
+        ck(f.prob==null&&!f.s.busy()&&f.mode==1,"preset: confirmed, still Off");
+        f.wire.clear();f.s.setBand(3,-2.5f);f.run();ck(f.wire.toString().equals("[da05=80fde204, da10=03]"),"slider: one write plus read-back");
+        f=go(false);f.s.setAll(Eq.PRESETS[4]);ck(f.wire.isEmpty(),"no EQ write before EQ was read");
+        f=go(false);f.s.loadEq();f.run();f.s.setAll(Eq.PRESETS[3]);f.s.setAll(Eq.PRESETS[4]);f.s.setBand(0,1);f.run();
+        ck(Eq.decode(0,f.bands.get(80))==1&&Eq.decode(5,f.bands.get(8000))==5.5f&&f.apply==0,"quick taps: last one wins");
+        f=go(false);f.s.loadEq();f.run();f.refuseGain=2;f.s.setAll(Eq.PRESETS[4]);f.run();ck(f.apply==0&&!f.s.txOpen&&f.prob!=null&&!f.s.busy(),"refused mid-preset: update is closed, no loop");
+        f=go(true);f.apply=1;f.s.setMode(1);f.run();ck(f.wire.get(0).equals("da0b=00")&&f.apply==0&&f.mode==1,"dropped mid-preset: closed first on reconnect");
+        f=go(false);f.s.loadEq();f.run();f.ignore=true;f.s.setBand(1,-3);f.run();ck(f.prob!=null&&f.s.target[1]==4&&!f.s.busy(),"ignored change: reported, slider returns to real value");
+        System.out.println(f.prob);
+    }
+}
