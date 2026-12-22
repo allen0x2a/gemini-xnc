@@ -9,58 +9,112 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-F2F2F2"></a>
 </p>
 
-Unofficial Android app for **Devialet Gemini II** earbuds: noise off, cancellation, transparency and a 6-band equalizer.
 
-The earbuds have a neutral mode, with no cancellation and no transparency, that the official app doesn't show. This app adds it, which helps if noise cancellation gives you ear pressure.
 
-Not affiliated with or endorsed by Devialet.
+The Devialet Gemini app offers two noise modes for the Gemini II earbuds. The earbuds themselves support three.
+For listeners who feel pressure in their ears with active noise cancellation enabled, this is a huge **problem**
 
-## Features
+Gemini xNC is an unofficial Android app that puts **Off** alongside **Noise Cancellation** and **Transparency**. Tapping **Off** sends a single byte (`01`) over Bluetooth to select the earbuds’ built-in neutral mode. The app also includes a six-band equalizer.
 
-- Noise Cancellation fully Disabled, Transparency, and Noise Cancellation Enabled, switchable while music plays
-- Six built-in EQ presets, six sliders (-6 to +6 dB) and your own saved presets
-- Every change is read back from the earbuds to confirm it
-- No account, no ads, no internet permission
+## Using Gemini xNC
 
-## Requirements
+You’ll need a phone running Android 12 or later and a pair of Devialet Gemini II earbuds paired with the phone. The first-generation Gemini is unsupported.
 
-- Android 12 or later
-- Devialet Gemini II, paired with the phone. The first-generation Gemini is not supported.
+1. Close the Devialet app.
+2. Connect the earbuds to your phone for audio.
+3. Open Gemini xNC and grant the **Nearby devices** permission.
 
-## Use
+The first time you open the app, it turns off both noise cancellation and transparency. Each time you open it afterward, it applies the last mode you selected. The earbuds may switch back to noise cancellation after you put them in the case. If they do, reopen Gemini xNC.
 
-1. Close the official Devialet app.
-2. Connect the earbuds for audio.
-3. Open Gemini xNC and allow **Nearby devices**.
+You can switch between **Off**, **Transparency**, and **Noise Cancellation** while music is playing. The six-band equalizer comes with six presets. You can also adjust each band from −6 to +6 dB and save your own presets.
 
-Opening the app applies the last mode you chose, starting with Off. The earbuds may go back to cancellation after a trip to the case, so open the app again if they do.
+Gemini xNC has no ads, requires no account, and does not request internet access.
 
-## Status
+## Noise mode values
 
-Noise modes and the equalizer have been tested on real earbuds: the Bass and Flat presets audibly change the sound. The EQ format matches traffic captured from the official app and passes the tests here. A firmware update could change or remove any of this. Use at your own risk.
+Gemini xNC writes the selected mode to Bluetooth characteristic `da03` in service `d805`. After each mode or EQ change, the app reads the setting back from the earbuds to verify that it took effect.
 
-## Build
+| Value | Mode |
+|---|---|
+| `00` | Cancellation |
+| `01` | Off (hidden in the official app) |
+| `02` | Transparency |
 
-Open the folder in Android Studio and press Run, or:
+## Equalizer
+
+Gemini xNC writes four bytes per band to Bluetooth characteristic `da05`. The first two bytes set the gain and the last two specify the frequency.
+
+| Band | Frequency bytes |
+|---|---|
+| 80 Hz | `50 00` |
+| 125 Hz | `7D 00` |
+| 400 Hz | `90 01` |
+| 1250 Hz | `E2 04` |
+| 4000 Hz | `A0 0F` |
+| 8000 Hz | `40 1F` |
+
+| Gain | Gain bytes |
+|---|---|
+| +6.0 dB | `00 06` |
+| +1.0 dB | `00 01` |
+| +0.5 dB | `80 00` |
+| 0 dB | `00 00` |
+| -0.5 dB | `80 FF` |
+| -1.0 dB | `00 FF` |
+| -6.0 dB | `00 FA` |
+
+For example, setting the 125 Hz band to −0.5 dB gives `80 FF 7D 00`. The gain is `80 FF` and the frequency is `7D 00`.
+
+### Preset levels in dB
+
+| Preset | 80 Hz | 125 Hz | 400 Hz | 1250 Hz | 4000 Hz | 8000 Hz |
+|---|---:|---:|---:|---:|---:|---:|
+| Flat | 0 | 0 | 0 | 0 | 0 | 0 |
+| News | 0 | 2.5 | 4 | 4 | 0 | 0 |
+| Bass | 5 | 4 | 2.5 | -0.5 | 1 | -1 |
+| Treble | 0 | 0 | 0 | -1 | 1 | 5.5 |
+| Dynamic | 5.5 | -1 | -1 | -2 | -1 | 5.5 |
+| Low-mid | -1.5 | 4 | 2.5 | -1.5 | 0.5 | 1.5 |
+
+## Testing
+
+All three modes and the equalizer were tested on a pair of Gemini II earbuds. Switching between the Bass and Flat presets produced an audible change in the sound. The EQ data format matches the Bluetooth traffic captured from the Devialet app and passes the protocol tests included in this repository.
+
+A firmware update could change how the earbuds respond to these commands or remove support for them altogether. Use at your own risk.
+
+## Building from source
+
+Open the project in Android Studio and select **Run**, or build the debug APK from the project directory.
 
 ```sh
 ./gradlew assembleDebug
 ```
 
-Protocol tests need only a JDK:
+You only need a JDK to run the protocol tests.
 
 ```sh
 mkdir -p build/t
-javac -d build/t app/src/main/java/app/geminixnc/{Eq,Session}.java test/SessionTest.java
+javac -d build/t \
+  app/src/main/java/app/geminixnc/Eq.java \
+  app/src/main/java/app/geminixnc/Session.java \
+  test/SessionTest.java
 java -cp build/t app.geminixnc.SessionTest
 ```
 
-The screen is plain HTML and CSS in `app/src/main/assets`. The Bluetooth format is described in [PROTOCOL.md](PROTOCOL.md).
+The user interface is written in HTML and CSS and is located in `app/src/main/assets`. [PROTOCOL.md](https://github.com/allen0x2a/gemini-xnc/blob/main/PROTOCOL.md) describes the Bluetooth messages exchanged between the app and the earbuds.
+
+## A note for Devialet
+
+Before release Gemini xNC, I reached out to Devialet’s customer support for help enabling neutral mode. Instead of actual help I was directed to Devialet’s support chatbot, which offered no actionable guidance.
+
+Devialet, if you’re reading this, please add an **Off** button. I’d happily retire that part of Gemini xNC.
 
 ## Credits
 
-Inspired by [gemini-anc](https://github.com/andiparker/gemini-anc) by andiparker, a macOS app for the same earbuds, which documented the mode control. This is a separate project with its own code.
+[andiparker’s gemini-anc](https://github.com/andiparker/gemini-anc), a macOS app for the Gemini II, inspired this project. Gemini xNC is an independent Android implementation with its own code.
+
+Gemini xNC is unofficial and is neither affiliated with nor endorsed by Devialet.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/allen0x2a/gemini-xnc/blob/main/LICENSE)
