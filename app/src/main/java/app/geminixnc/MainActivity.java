@@ -38,14 +38,15 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
     BluetoothGatt gatt;
     BluetoothLeScanner scanner;
     Session session;
-    int want = 1, run = 0, audioRetries;
+    int want = -1;                       // mode you tapped and the earbuds haven't confirmed yet
+    int mode = -1;                       // mode the earbuds last reported
+    int run = 0, audioRetries;
     boolean overAudio, asked, visible, closing, txOpen;
 
     // ---- screen ----
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("p", 0);
-        want = prefs.getInt("mode", 1);
         BluetoothManager m = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
         adapter = m == null ? null : m.getAdapter();
 
@@ -111,11 +112,10 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
         @JavascriptInterface public void remove(final String name) { go(new Runnable() { @Override public void run() { store(name, null); } }); }
     }
 
-    void pick(int mode) {
-        want = mode;
-        prefs.edit().putInt("mode", mode).apply();
+    void pick(int m) {
+        want = mode = m;
         audioRetries = 0;
-        if (session != null && gatt != null) { say("Switching to " + NAMES[mode], ""); session.setMode(mode); }
+        if (session != null && gatt != null) { say("Switching to " + NAMES[m], ""); session.setMode(m); }
         else begin();
     }
 
@@ -148,7 +148,7 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
             StringBuilder text = new StringBuilder();
             for (String l : lines) text.append(l).append('\n');
             float[] last = lastEq();
-            JSONObject o = new JSONObject().put("status", status).put("hint", hint).put("eqHint", eqHint).put("mode", want)
+            JSONObject o = new JSONObject().put("status", status).put("hint", hint).put("eqHint", eqHint).put("mode", mode)
                     .put("ready", ready).put("eq", json(ready ? session.target : Eq.PRESETS[0])).put("presets", built).put("mine", mine)
                     .put("last", ready && last != null && !Eq.same(session.target, last)).put("log", text.toString());
             // JSON may hold two line separators that older JavaScript rejects
@@ -343,7 +343,7 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
                 boolean eq = overAudio && find(Session.GAIN) != null && find(Session.INDEX) != null && find(Session.APPLY) != null;
                 if (overAudio && !eq) note("EQ controls not offered");
                 session = new Session(MainActivity.this, MainActivity.this, eq, txOpen);
-                session.setMode(want);
+                if (want >= 0) session.setMode(want); else session.readMode();   // show what they have unless you asked for a change
                 if (session != null) session.loadEq();
             } });
         }
@@ -379,13 +379,21 @@ public class MainActivity extends Activity implements Session.Link, Session.Host
         ui.post(new Runnable() { @Override public void run() { if (me == run) failed(why); } });
     }
     @Override public void modeResult(int askedFor, int reported) {
-        if (reported == askedFor && reported >= 0) {
+        boolean known = reported >= 0 && reported < 3;
+        if (known) mode = reported;
+        if (askedFor < 0) {                   // readout on open: nothing was changed
+            if (known) { status = NAMES[reported]; hint = "Reported by the earbuds"; note(NAMES[reported] + " reported"); }
+            else say("Couldn't read the mode", "Tap a mode to set it.");
+            return;
+        }
+        want = -1;
+        if (reported == askedFor) {
             audioRetries = 0;
             status = NAMES[reported];
             hint = overAudio ? "Confirmed by the earbuds"
                     : "Confirmed by the earbuds. If audio doesn't start, connect them in Bluetooth settings.";
             note(NAMES[reported] + " confirmed");
-        } else say("Mode didn't change", reported >= 0 && reported < 3 ? "The earbuds report " + NAMES[reported] + ". Tap a mode to try again." : "Tap a mode to try again.");
+        } else say("Mode didn't change", known ? "The earbuds report " + NAMES[reported] + ". Tap a mode to try again." : "Tap a mode to try again.");
     }
     @Override public void eqChanged() { eqHint = "Changes are sent when you let go of a slider"; paint(); }
     @Override public void eqProblem(String why) { eqHint = why; note(why); }

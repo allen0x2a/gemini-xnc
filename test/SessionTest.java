@@ -5,15 +5,15 @@ public class SessionTest {
     static String hex(byte[] v){StringBuilder s=new StringBuilder();for(byte b:v)s.append(String.format("%02x",b));return s.toString();}
     static class Fake implements Session.Link, Session.Host {
         Map<Integer,byte[]> bands=new HashMap<>(); int idx,mode=2,apply; List<String> wire=new ArrayList<>(),notes=new ArrayList<>();
-        ArrayDeque<Runnable> q=new ArrayDeque<>(); Session s; int refuseGain=-1,gainWrites; boolean ignore; int modeRep=-9; String prob; int idles;
+        ArrayDeque<Runnable> q=new ArrayDeque<>(); Session s; int refuseGain=-1,gainWrites; boolean refuseMode; boolean ignore; int modeRep=-9,modeAsk=-9; String prob; int idles;
         Fake(){for(int i=0;i<6;i++)bands.put(Eq.HZ[i],Eq.encode(i,Eq.PRESETS[2][i]));}
         public boolean write(UUID c,byte[] v){String n=c.toString().substring(4,8);wire.add(n+"="+hex(v));int st=0;
-            if(c.equals(Session.MODE))mode=v[0];else if(c.equals(Session.INDEX))idx=v[0];else if(c.equals(Session.APPLY))apply=v[0];
+            if(c.equals(Session.MODE)){if(refuseMode)st=3;else mode=v[0];}else if(c.equals(Session.INDEX))idx=v[0];else if(c.equals(Session.APPLY))apply=v[0];
             else if(gainWrites++==refuseGain)st=3;else if(!ignore)bands.put((v[2]&255)|(v[3]&255)<<8,v);
             final int f=st;q.add(()->s.onWrite(c,f));return true;}
         public boolean read(UUID c){byte[] v=c.equals(Session.MODE)?new byte[]{(byte)mode}:bands.get(Eq.HZ[idx]);q.add(()->s.onRead(c,0,v));return true;}
         void run(){while(!q.isEmpty())q.poll().run();}
-        public void note(String n){notes.add(n);} public void started(){} public void modeResult(int a,int r){modeRep=r;} public void eqChanged(){}
+        public void note(String n){notes.add(n);} public void started(){} public void modeResult(int a,int r){modeAsk=a;modeRep=r;} public void eqChanged(){}
         public void eqProblem(String w){prob=w;} public void idle(){idles++;} public void broken(String w){throw new RuntimeException(w);}
     }
     static Fake go(boolean tx){Fake f=new Fake();f.s=new Session(f,f,true,tx);return f;}
@@ -23,9 +23,10 @@ public class SessionTest {
         for(int p=0;p<6;p++){StringBuilder s=new StringBuilder();for(int i=0;i<6;i++)s.append(i>0?" ":"").append(hex(Eq.encode(i,Eq.PRESETS[p][i])));ck(s.toString().equals(cap[p]),"preset bytes match capture: "+Eq.NAMES[p]);}
         ck(hex(Eq.encode(0,-6)).equals("00fa5000")&&hex(Eq.encode(5,99)).equals("0006401f"),"limits match capture and clamp");
         for(int i=0;i<6;i++)for(int k=0;k<=24;k++)if(Eq.decode(i,Eq.encode(i,(k-12)/2f))!=(k-12)/2f)throw new AssertionError();
-        Fake f=go(false);f.s.setMode(1);f.s.loadEq();f.run();
-        ck(f.mode==1&&f.modeRep==1&&f.s.eqKnown&&Eq.same(f.s.target,Eq.PRESETS[2]),"open: sets Off, then reads EQ (Bass)");
-        ck(f.wire.toString().equals("[da03=01, da10=00, da10=01, da10=02, da10=03, da10=04, da10=05]"),"open: writes only mode and read cursor");
+        Fake f=go(false);f.s.readMode();f.s.loadEq();f.run();
+        ck(f.mode==2&&f.modeRep==2&&f.modeAsk==-1&&f.s.eqKnown&&Eq.same(f.s.target,Eq.PRESETS[2]),"open: reads mode (Transparency) and EQ (Bass), changes nothing");
+        ck(f.wire.toString().equals("[da10=00, da10=01, da10=02, da10=03, da10=04, da10=05]"),"open: writes only the read cursor");
+        f.wire.clear();f.s.setMode(1);f.run();ck(f.wire.toString().equals("[da03=01]")&&f.mode==1&&f.modeRep==1&&f.modeAsk==1,"tap: sets Off and confirms it");
         f.wire.clear();f.s.setAll(Eq.PRESETS[1]);f.run();
         ck(String.join(" ",f.wire.subList(0,8)).equals("da0b=01 da05=00005000 da05=80027d00 da05=00049001 da05=0004e204 da05=0000a00f da05=0000401f da0b=00"),"preset: same eight writes as Devialet app");
         ck(f.prob==null&&!f.s.busy()&&f.mode==1,"preset: confirmed, still Off");
@@ -36,6 +37,7 @@ public class SessionTest {
         f=go(false);f.s.loadEq();f.run();f.refuseGain=2;f.s.setAll(Eq.PRESETS[4]);f.run();ck(f.apply==0&&!f.s.txOpen&&f.prob!=null&&!f.s.busy(),"refused mid-preset: update is closed, no loop");
         f=go(true);f.apply=1;f.s.setMode(1);f.run();ck(f.wire.get(0).equals("da0b=00")&&f.apply==0&&f.mode==1,"dropped mid-preset: closed first on reconnect");
         f=go(false);f.s.loadEq();f.run();f.ignore=true;f.s.setBand(1,-3);f.run();ck(f.prob!=null&&f.s.target[1]==4&&!f.s.busy(),"ignored change: reported, slider returns to real value");
+        f=go(false);f.refuseMode=true;f.s.setMode(1);f.run();ck(f.modeAsk==1&&f.modeRep==-1&&!f.s.busy(),"refused mode write: reported against the asked mode");
         System.out.println(f.prob);
     }
 }

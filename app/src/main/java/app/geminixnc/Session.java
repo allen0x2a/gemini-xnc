@@ -4,7 +4,8 @@ import java.util.*;
 
 /**
  * Runs one Bluetooth operation at a time on an open connection. No Android classes, so it can be tested off-device.
- * Writes only to: MODE, GAIN, INDEX and APPLY, in the forms the Devialet app itself uses.
+ * Writes only to: MODE, GAIN, INDEX and APPLY, in the forms the Devialet app itself uses, and only when asked:
+ * opening a connection reads the mode and the EQ and changes nothing.
  */
 final class Session {
     static UUID id(String s) { return UUID.fromString("0000" + s + "-0000-0000-6465-7669616c6574"); }
@@ -17,7 +18,7 @@ final class Session {
     interface Host {
         void note(String s);
         void started();                      // an operation was sent; start its timeout
-        void modeResult(int asked, int reported);
+        void modeResult(int asked, int reported);   // asked is -1 for a plain readout
         void eqChanged();
         void eqProblem(String why);
         void idle();
@@ -37,7 +38,7 @@ final class Session {
     private final ArrayDeque<Op> queue = new ArrayDeque<Op>();
     private Op now;
     private int want = -1;
-    private boolean load, all;
+    private boolean ask, load, all;
     private final boolean[] dirty = new boolean[6];
     private final float[] got = new float[6];
 
@@ -47,6 +48,7 @@ final class Session {
 
     // ---- requests ----
     void setMode(int m) { want = m; pump(); }
+    void readMode() { ask = true; pump(); }
     void loadEq() { if (hasEq) load = true; pump(); }
     void setAll(float[] v) {
         if (!hasEq || !eqKnown) return;
@@ -59,7 +61,7 @@ final class Session {
     }
     boolean busy() { return now != null || !queue.isEmpty() || pending(); }
     private boolean pending() {
-        if (want >= 0 || load || all || txOpen) return true;
+        if (want >= 0 || ask || load || all || txOpen) return true;
         for (boolean d : dirty) if (d) return true;
         return false;
     }
@@ -75,9 +77,12 @@ final class Session {
     private void plan() {
         if (txOpen) add(APPLY, b(0), CLOSE, 0, 0);
         else if (want >= 0) {
-            add(MODE, b(want), PLAIN, 0, 0);
+            add(MODE, b(want), PLAIN, 0, want);
             add(MODE, null, MODE_CHECK, 0, want);
             want = -1;
+        } else if (ask) {
+            ask = false;
+            add(MODE, null, MODE_CHECK, 0, -1);
         } else if (load) {
             load = false;
             for (int i = 0; i < 6; i++) readBand(i, LOAD, 0);
@@ -148,7 +153,7 @@ final class Session {
 
     private void refused(Op o, int status) {
         queue.clear();                       // if a multi-band update is open, plan() closes it next
-        if (o.c.equals(MODE)) host.modeResult(-1, -1);
+        if (o.c.equals(MODE)) host.modeResult((int) o.expect, -1);   // -1 if the readout itself was refused
         else host.eqProblem("EQ change refused, code " + status);
     }
 

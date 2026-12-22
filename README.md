@@ -3,7 +3,7 @@
 <h1 align="center">Gemini xNC</h1>
 
 <p align="center">
-  <img alt="Version 2.3" src="https://img.shields.io/badge/version-2.3-1F1F1F">
+  <img alt="Version 2.3" src="https://img.shields.io/badge/version-2.4-1F1F1F">
   <img alt="Android 12+" src="https://img.shields.io/badge/Android-12%2B-3DDC84?logo=android&logoColor=white">
   <img alt="Bluetooth Classic + LE" src="https://img.shields.io/badge/Bluetooth-Classic%20%2B%20LE-0082FC?logo=bluetooth&logoColor=white">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-F2F2F2"></a>
@@ -25,7 +25,7 @@ You’ll need a phone running Android 12 or later and a pair of Devialet Gemini 
 2. Connect the earbuds to your phone for audio.
 3. Open Gemini xNC and grant the **Nearby devices** permission.
 
-The first time you open the app, it turns off both noise cancellation and transparency. Each time you open it afterward, it applies the last mode you selected. The earbuds may switch back to noise cancellation after you put them in the case. If they do, reopen Gemini xNC.
+When it opens, Gemini xNC connects to the earbuds, reads the current noise mode and equalizer settings, and shows them. It changes nothing until you tap a button. The earbuds may switch back to noise cancellation after you put them in the case. If they do, open Gemini xNC and tap **Off** again.
 
 You can switch between **Off**, **Transparency**, and **Noise Cancellation** while music is playing. The six-band equalizer comes with six presets. You can also adjust each band from −6 to +6 dB and save your own presets.
 
@@ -33,7 +33,7 @@ Gemini xNC has no ads, requires no account, and does not request internet access
 
 ## Noise mode values
 
-Gemini xNC writes the selected mode to Bluetooth characteristic `da03` in service `d805`. After each mode or EQ change, the app reads the setting back from the earbuds to verify that it took effect.
+Gemini xNC writes the selected mode to Bluetooth characteristic `da03` in service `d805`. On open it only reads this characteristic. After each mode or EQ change, the app reads the setting back from the earbuds to verify that it took effect.
 
 | Value | Mode |
 |---|---|

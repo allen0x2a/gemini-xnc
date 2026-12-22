@@ -2,5 +2,5 @@ plugins { id "com.android.application" }
 android {
     namespace "app.geminixnc"
     compileSdk 35
-    defaultConfig { applicationId "app.geminixnc"; minSdk 31; targetSdk 34; versionCode 5; versionName "2.3" }
+    defaultConfig { applicationId "app.geminixnc"; minSdk 31; targetSdk 34; versionCode 6; versionName "2.4" }
 }
